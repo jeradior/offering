@@ -19,7 +19,7 @@ type Rec = {
   onerror: ((e: any) => void) | null;
 };
 
-const isIOS = () =>
+export const isIOS = () =>
   /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.userAgent.includes('Macintosh') && navigator.maxTouchPoints > 1);
 const isAndroid = () => /Android/i.test(navigator.userAgent);
 
@@ -38,6 +38,12 @@ export class Listener {
   private everStarted = false;
   /** 브라우저가 화면 터치 없이 마이크를 다시 켜지 못하게 막은 상태 (아이폰 등) */
   needsTap = false;
+  // 아이폰: 결과가 '확정(isFinal)'되지 않고 한 세션 동안 계속 누적되는 문제가 있어
+  // 말이 1.2초 멈추면 그때까지 새로 들어온 부분을 한 문장으로 확정합니다.
+  private committedWords = 0;
+  private committedText = '';
+  private pendingText = '';
+  private silenceTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     private onFinal: (text: string) => void,
@@ -94,8 +100,13 @@ export class Listener {
       this.startedRecs.add(rec);
       clearTimeout(this.startTimer);
     };
+    this.committedWords = 0;
+    this.committedText = '';
+    this.pendingText = '';
     rec.onresult = (e) => {
-      if (this.rec !== rec || this.suspended) return;
+      if (this.rec !== rec) return;
+      if (isIOS()) return this.onIOSResult(e);
+      if (this.suspended) return;
       let interim = '';
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const r = e.results[i];
@@ -115,6 +126,13 @@ export class Listener {
     rec.onend = () => {
       if (this.rec !== rec) return;
       this.active = false;
+      if (this.pendingText && !this.suspended) {
+        clearTimeout(this.silenceTimer);
+        const text = this.pendingText;
+        this.pendingText = '';
+        this.onInterim('');
+        this.onFinal(text);
+      }
       if (this.wanted && !this.suspended && !this.needsTap) {
         clearTimeout(this.restartTimer);
         this.restartTimer = setTimeout(() => {
@@ -136,6 +154,39 @@ export class Listener {
     }
   }
 
+  private onIOSResult(e: any): void {
+    const full: string[] = [];
+    let allFinal = true;
+    for (let i = 0; i < e.results.length; i++) {
+      full.push(e.results[i][0].transcript);
+      if (!e.results[i].isFinal) allFinal = false;
+    }
+    const words = full.join(' ').split(/\s+/).filter(Boolean);
+    // 브라우저가 앞부분을 비우고 새 결과만 보내는 경우에는 처음부터 새 말로 봄
+    if (words.slice(0, this.committedWords).join(' ') !== this.committedText) this.committedWords = 0;
+    if (this.suspended) {
+      // 확인 음성을 읽는 동안 들어온 말은 버림
+      this.committedWords = words.length;
+      this.committedText = words.join(' ');
+      return;
+    }
+    const pending = words.slice(this.committedWords);
+    this.pendingText = pending.join(' ');
+    this.onInterim(this.pendingText);
+    clearTimeout(this.silenceTimer);
+    const commit = () => {
+      if (!this.pendingText) return;
+      const text = this.pendingText;
+      this.committedWords = words.length;
+      this.committedText = words.join(' ');
+      this.pendingText = '';
+      this.onInterim('');
+      this.onFinal(text);
+    };
+    if (allFinal) commit();
+    else this.silenceTimer = setTimeout(commit, 1200);
+  }
+
   private startedRecs = new WeakSet<Rec>();
   private everStartedFor(rec: Rec): boolean {
     return this.startedRecs.has(rec);
@@ -155,6 +206,8 @@ export class Listener {
   suspend(): void {
     if (!this.wanted) return;
     this.suspended = true;
+    clearTimeout(this.silenceTimer);
+    this.pendingText = '';
     if (!isIOS()) this.kill(); // 아이폰은 끄지 않고 그 사이 결과만 무시 (다시 켜려면 터치가 필요하므로)
   }
 

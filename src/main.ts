@@ -3,7 +3,7 @@ import { formatWon } from './amount';
 import { exportWeek, findRosterSheets, readRoster, readWorkbook } from './excel';
 import { isConfident, rankMembers } from './matcher';
 import { parseUtterance } from './parse';
-import { Listener, speak, speechSupported } from './speech';
+import { Listener, isIOS, speak, speechSupported } from './speech';
 import { connectLink, loadRemote, readConnectHash, saveRoster, saveWeek, type Remote } from './sync';
 import { OFFERING_TYPES, entriesOf, load, save, type State } from './store';
 import type { Entry, Member } from './types';
@@ -159,7 +159,7 @@ function handleText(text: string, fromVoice: boolean) {
     const removed = list.pop();
     changed();
     render();
-    if (fromVoice && state.speakBack && removed) say(`${removed.name} 취소`);
+    if (fromVoice && state.speakBack && !isIOS() && removed) say(`${removed.name} 취소`);
     return;
   }
   const added: Entry[] = cmd.items.map((it) => makeEntry(it.name, it.amount, it.raw));
@@ -167,7 +167,7 @@ function handleText(text: string, fromVoice: boolean) {
   list.push(...added);
   changed();
   render();
-  if (fromVoice && state.speakBack) {
+  if (fromVoice && state.speakBack && !isIOS()) {
     say(added.map((e) => (e.needsCheck ? `${e.nameHeard || '이름'} 확인 필요` : `${e.name.replace(/[A-Za-z?]+$/, '')} ${formatWon(e.amount)}`)).join(', '));
   }
 }
@@ -240,7 +240,9 @@ function render() {
       <input id="text" placeholder="직접 입력: 강나영 3만" autocomplete="off" />
       <button>추가</button>
     </form>
-    <label class="small"><input id="speak" type="checkbox" ${state.speakBack ? 'checked' : ''}/> 입력 내용을 소리로 확인</label>
+    ${isIOS()
+      ? '<p class="small">아이폰에서는 소리 확인을 쓰면 마이크가 꺼져서, 화면으로만 확인합니다.</p>'
+      : `<label class="small"><input id="speak" type="checkbox" ${state.speakBack ? 'checked' : ''}/> 입력 내용을 소리로 확인</label>`}
   </section>
 
   <section class="summary">
