@@ -1,0 +1,139 @@
+/**
+ * 헌금 계수 앱의 공유 저장소 (구글 시트 + Apps Script 웹 앱)
+ *
+ * 설치: 구글 시트 → 확장 프로그램 → Apps Script 에 이 파일 내용을 붙여넣고
+ *       TOKEN 을 아무도 모르는 긴 암호로 바꾼 뒤
+ *       배포 → 새 배포 → 웹 앱 (실행: 나, 액세스: 모든 사용자) 로 배포합니다.
+ * 앱에는 배포 URL 과 TOKEN 을 입력합니다. TOKEN 이 없으면 아무것도 읽거나 쓸 수 없습니다.
+ */
+const TOKEN = 'CHANGE_ME';
+
+const ROSTER_SHEET = '명단';
+const ROSTER_HEAD = ['이름', '구역', '작정/년'];
+const ENTRY_SHEET = '입력';
+const ENTRY_HEAD = ['헌금종류', '날짜', '주차', '순번', '성명', '구역', '금액', '비고', '들은말', 'id', 'memberId', '확인필요', '이름부분', '후보'];
+
+function doPost(e) {
+  let req;
+  try {
+    req = JSON.parse(e.postData.contents);
+  } catch (err) {
+    return out({ ok: false, error: '잘못된 요청' });
+  }
+  if (!TOKEN || TOKEN === 'CHANGE_ME' || req.token !== TOKEN) return out({ ok: false, error: '암호가 맞지 않습니다' });
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    if (req.action === 'load') return out({ ok: true, roster: readRoster(), rosterSource: prop('rosterSource'), data: readEntries() });
+    if (req.action === 'saveRoster') {
+      writeRoster(req.roster || []);
+      PropertiesService.getScriptProperties().setProperty('rosterSource', String(req.rosterSource || ''));
+      return out({ ok: true });
+    }
+    if (req.action === 'saveWeek') {
+      writeWeek(String(req.type), String(req.date), String(req.week || ''), req.entries || []);
+      return out({ ok: true });
+    }
+    return out({ ok: false, error: '알 수 없는 요청' });
+  } catch (err) {
+    return out({ ok: false, error: String(err) });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function doGet() {
+  return out({ ok: true, app: 'offering' });
+}
+
+function out(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function prop(k) {
+  return PropertiesService.getScriptProperties().getProperty(k) || '';
+}
+
+function sheet(name, head) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(name);
+  if (!sh) sh = ss.insertSheet(name);
+  if (sh.getLastRow() === 0) {
+    sh.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function rows(sh, width) {
+  const n = sh.getLastRow() - 1;
+  if (n <= 0) return [];
+  return sh.getRange(2, 1, n, width).getValues();
+}
+
+function text(v) {
+  if (v instanceof Date) return Utilities.formatDate(v, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  return v === null || v === undefined ? '' : String(v);
+}
+
+function readRoster() {
+  return rows(sheet(ROSTER_SHEET, ROSTER_HEAD), ROSTER_HEAD.length)
+    .filter((r) => r[0] !== '')
+    .map((r) => ({ id: text(r[0]), name: text(r[0]), district: text(r[1]), pledge: r[2] === '' ? null : Number(r[2]) }));
+}
+
+function writeRoster(roster) {
+  const sh = sheet(ROSTER_SHEET, ROSTER_HEAD);
+  if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, ROSTER_HEAD.length).clearContent();
+  if (!roster.length) return;
+  const values = roster.map((m) => [m.name, m.district || '', m.pledge == null ? '' : m.pledge]);
+  sh.getRange(2, 1, values.length, ROSTER_HEAD.length).setValues(values);
+}
+
+function readEntries() {
+  const data = {};
+  rows(sheet(ENTRY_SHEET, ENTRY_HEAD), ENTRY_HEAD.length).forEach((r) => {
+    const type = text(r[0]);
+    const date = text(r[1]);
+    if (!type || !date) return;
+    data[type] = data[type] || {};
+    data[type][date] = data[type][date] || [];
+    data[type][date].push({
+      order: Number(r[3]) || 0,
+      id: text(r[9]),
+      memberId: text(r[10]) || null,
+      name: text(r[4]),
+      district: text(r[5]),
+      amount: Number(r[6]) || 0,
+      note: text(r[7]),
+      heard: text(r[8]),
+      needsCheck: r[11] === true || r[11] === 'TRUE',
+      nameHeard: text(r[12]),
+      candidates: text(r[13]) ? text(r[13]).split('|') : [],
+    });
+  });
+  Object.keys(data).forEach((t) =>
+    Object.keys(data[t]).forEach((d) => {
+      data[t][d].sort((a, b) => a.order - b.order);
+      data[t][d].forEach((x) => delete x.order);
+    }),
+  );
+  return data;
+}
+
+function writeWeek(type, date, week, entries) {
+  const sh = sheet(ENTRY_SHEET, ENTRY_HEAD);
+  const width = ENTRY_HEAD.length;
+  const keep = rows(sh, width).filter((r) => !(text(r[0]) === type && text(r[1]) === date));
+  const added = entries.map((e, i) => [
+    type, date, week, i + 1, e.name || '', e.district || '', Number(e.amount) || 0, e.note || '', e.heard || '',
+    e.id || '', e.memberId || '', !!e.needsCheck, e.nameHeard || '', (e.candidates || []).join('|'),
+  ]);
+  const all = keep.concat(added);
+  if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, width).clearContent();
+  if (all.length) {
+    const range = sh.getRange(2, 1, all.length, width);
+    sh.getRange(2, 2, all.length, 1).setNumberFormat('@'); // 날짜를 글자 그대로
+    range.setValues(all);
+  }
+}

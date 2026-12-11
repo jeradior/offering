@@ -4,6 +4,7 @@ import { exportWeek, findRosterSheets, readRoster, readWorkbook } from './excel'
 import { isConfident, rankMembers } from './matcher';
 import { parseUtterance } from './parse';
 import { Listener, speak, speechSupported } from './speech';
+import { connectLink, loadRemote, readConnectHash, saveRoster, saveWeek, type Remote } from './sync';
 import { OFFERING_TYPES, entriesOf, load, save, type State } from './store';
 import type { Entry, Member } from './types';
 import { lastSunday, weekLabel } from './week';
@@ -12,6 +13,10 @@ const state: State = load(lastSunday());
 let byId = new Map<string, Member>(state.roster.map((m) => [m.id, m]));
 let interim = '';
 let statusMsg = '';
+let syncMsg = '';
+let syncOpen = false;
+const dirty = new Set<string>(); // 구글 시트에 아직 안 올린 "종류|날짜"
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -32,6 +37,82 @@ const listener = new Listener(
 
 function persist() {
   save(state);
+}
+
+/** 입력 목록이 바뀌었을 때: 기기에 저장하고 잠시 뒤 구글 시트에도 저장 */
+function changed() {
+  save(state);
+  if (!state.remote) return;
+  dirty.add(`${state.type}|${state.date}`);
+  setSync('저장 대기 중…');
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(flush, 1200);
+}
+
+async function flush() {
+  const remote = state.remote;
+  if (!remote) return;
+  for (const key of [...dirty]) {
+    const [type, date] = key.split('|');
+    try {
+      await saveWeek(remote, type, date, weekLabel(date), state.data[type]?.[date] ?? []);
+      dirty.delete(key);
+    } catch (err) {
+      setSync(`구글 시트 저장 실패: ${(err as Error).message} (잠시 뒤 다시 시도)`);
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(flush, 10_000);
+      return;
+    }
+  }
+  setSync(`구글 시트에 저장됨 ${new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}`);
+}
+
+function setSync(msg: string) {
+  syncMsg = msg;
+  const el = document.querySelector('#sync-status');
+  if (el) el.textContent = msg;
+}
+
+/** 구글 시트에서 최신 명단·입력 내용을 받아옴 (올리지 않은 변경이 있으면 건너뜀) */
+async function pull() {
+  const remote = state.remote;
+  if (!remote || dirty.size) return;
+  setSync('구글 시트에서 불러오는 중…');
+  try {
+    const r = await loadRemote(remote);
+    if (dirty.size) return;
+    // 연결 전에 이 기기에서만 입력한 주는 시트로 올림
+    for (const [type, byDate] of Object.entries(state.data)) {
+      for (const [date, list] of Object.entries(byDate)) {
+        if (list.length && !r.data[type]?.[date]?.length) {
+          (r.data[type] ??= {})[date] = list;
+          dirty.add(`${type}|${date}`);
+        }
+      }
+    }
+    state.data = r.data;
+    if (r.roster.length) {
+      state.roster = r.roster;
+      state.rosterSource = r.rosterSource;
+    } else if (state.roster.length) {
+      await saveRoster(remote, state.roster, state.rosterSource);
+    }
+    byId = new Map(state.roster.map((m) => [m.id, m]));
+    save(state);
+    render();
+    if (dirty.size) await flush();
+    else setSync(`구글 시트와 맞춤 ${new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}`);
+  } catch (err) {
+    setSync(`구글 시트 연결 실패: ${(err as Error).message}`);
+  }
+}
+
+async function connect(remote: Remote) {
+  state.remote = remote;
+  save(state);
+  syncOpen = true;
+  render();
+  await pull();
 }
 
 function makeEntry(nameHeard: string, amount: number | null, heard: string): Entry {
@@ -58,7 +139,7 @@ function handleText(text: string, fromVoice: boolean) {
   const list = entriesOf(state);
   if (cmd.kind === 'undo') {
     const removed = list.pop();
-    persist();
+    changed();
     render();
     if (fromVoice && state.speakBack && removed) say(`${removed.name} 취소`);
     return;
@@ -66,7 +147,7 @@ function handleText(text: string, fromVoice: boolean) {
   const added: Entry[] = cmd.items.map((it) => makeEntry(it.name, it.amount, it.raw));
   if (!added.length) return;
   list.push(...added);
-  persist();
+  changed();
   render();
   if (fromVoice && state.speakBack) {
     say(added.map((e) => (e.needsCheck ? `${e.nameHeard || '이름'} 확인 필요` : `${e.name.replace(/[A-Za-z?]+$/, '')} ${formatWon(e.amount)}`)).join(', '));
@@ -122,6 +203,14 @@ function render() {
     <label class="file">명단 불러오기<input id="file" type="file" accept=".xlsx" hidden /></label>
   </section>
 
+  <details class="sync" ${syncOpen ? 'open' : ''}>
+    <summary>${state.remote ? '☁️ 구글 시트 연결됨' : '☁️ 구글 시트 연결 (PC·휴대폰 함께 쓰기)'} <small id="sync-status">${esc(syncMsg)}</small></summary>
+    ${state.remote
+      ? `<p class="small">다른 기기는 아래 링크를 그 기기에서 한 번 열면 연결됩니다. 링크에는 암호가 들어 있으니 담당자에게만 보내세요.</p>
+         <div class="row"><button id="share-link">연결 링크 보내기/복사</button><button id="pull">지금 새로고침</button><button id="disconnect" class="danger">연결 해제</button></div>`
+      : `<div class="row"><input id="remote-url" placeholder="웹 앱 주소 (https://script.google.com/...)" /><input id="remote-token" placeholder="암호" type="password" /><button id="connect">연결</button></div>`}
+  </details>
+
   <section class="voice">
     <button id="mic" class="mic ${listener.listening ? 'on' : ''}" ${supported ? '' : 'disabled'}>
       ${listener.listening ? '■ 듣는 중 (누르면 멈춤)' : '🎤 음성 입력 시작'}
@@ -160,8 +249,8 @@ function render() {
 
 app.addEventListener('change', async (ev) => {
   const t = ev.target as HTMLInputElement;
-  if (t.id === 'type') { state.type = t.value; persist(); render(); return; }
-  if (t.id === 'date') { state.date = t.value; persist(); render(); return; }
+  if (t.id === 'type') { state.type = t.value; persist(); render(); void pull(); return; }
+  if (t.id === 'date') { state.date = t.value; persist(); render(); void pull(); return; }
   if (t.id === 'speak') { state.speakBack = t.checked; persist(); return; }
   if (t.id === 'file' && t.files?.[0]) { await importRoster(t.files[0]); return; }
   const li = t.closest<HTMLLIElement>('li.entry');
@@ -178,7 +267,7 @@ app.addEventListener('change', async (ev) => {
     e.amount = Number.isFinite(n) ? n : 0;
   }
   e.needsCheck = e.amount <= 0;
-  persist();
+  changed();
   render();
 });
 
@@ -192,7 +281,7 @@ app.addEventListener('click', async (ev) => {
     const id = t.closest<HTMLLIElement>('li.entry')!.dataset.id;
     const list = entriesOf(state);
     list.splice(list.findIndex((x) => x.id === id), 1);
-    persist();
+    changed();
     render();
   } else if (t.id === 'export') {
     const blob = await exportWeek(`${state.date} (${weekLabel(state.date)}) ${state.type} 내역`, entriesOf(state));
@@ -201,15 +290,44 @@ app.addEventListener('click', async (ev) => {
     a.download = `${state.type}_${state.date}.xlsx`;
     a.click();
     URL.revokeObjectURL(a.href);
+  } else if (t.id === 'connect') {
+    const url = document.querySelector<HTMLInputElement>('#remote-url')!.value.trim();
+    const token = document.querySelector<HTMLInputElement>('#remote-token')!.value.trim();
+    if (url && token) await connect({ url, token });
+  } else if (t.id === 'disconnect') {
+    if (confirm('이 기기에서 구글 시트 연결을 해제할까요? (시트의 데이터는 그대로 남습니다)')) {
+      state.remote = null;
+      syncMsg = '';
+      persist();
+      render();
+    }
+  } else if (t.id === 'pull') {
+    await pull();
+  } else if (t.id === 'share-link' && state.remote) {
+    const link = connectLink(state.remote);
+    if (navigator.share) {
+      navigator.share({ title: '헌금 계수 연결', url: link }).catch(() => {});
+    } else {
+      await navigator.clipboard.writeText(link);
+      setSync('연결 링크를 복사했습니다. 카카오톡 나와의 채팅 등에 붙여넣어 휴대폰에서 여세요.');
+    }
   } else if (t.id === 'print') {
     window.print();
   } else if (t.id === 'clear') {
     if (confirm(`${state.date} ${state.type} 입력 ${entriesOf(state).length}건을 모두 지울까요?`)) {
       state.data[state.type][state.date] = [];
-      persist();
+      changed();
       render();
     }
   }
+});
+
+app.addEventListener('toggle', (ev) => {
+  if ((ev.target as HTMLElement).classList.contains('sync')) syncOpen = (ev.target as HTMLDetailsElement).open;
+}, true);
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') void pull();
 });
 
 app.addEventListener('submit', (ev) => {
@@ -238,6 +356,11 @@ async function importRoster(file: File) {
     byId = new Map(state.roster.map((m) => [m.id, m]));
     statusMsg = '';
     persist();
+    if (state.remote) {
+      saveRoster(state.remote, state.roster, state.rosterSource)
+        .then(() => setSync('명단을 구글 시트에 저장했습니다'))
+        .catch((err) => setSync(`명단 저장 실패: ${(err as Error).message}`));
+    }
   } catch (err) {
     statusMsg = `명단을 읽지 못했습니다: ${(err as Error).message}`;
   }
@@ -245,3 +368,6 @@ async function importRoster(file: File) {
 }
 
 render();
+const linked = readConnectHash();
+if (linked) void connect(linked);
+else void pull();
