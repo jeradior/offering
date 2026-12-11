@@ -98,12 +98,30 @@ async function pull() {
       await saveRoster(remote, state.roster, state.rosterSource);
     }
     byId = new Map(state.roster.map((m) => [m.id, m]));
+    rematchOrphans();
     save(state);
     render();
     if (dirty.size) await flush();
     else setSync(`구글 시트와 맞춤 ${new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}`);
   } catch (err) {
     setSync(`구글 시트 연결 실패: ${(err as Error).message}`);
+  }
+}
+
+/** 명단이 없을 때 입력한 항목을 명단이 생긴 뒤 다시 맞춤 */
+function rematchOrphans() {
+  if (!state.roster.length) return;
+  for (const [type, byDate] of Object.entries(state.data)) {
+    for (const [date, list] of Object.entries(byDate)) {
+      let touched = false;
+      list.forEach((e, i) => {
+        if (e.memberId || e.candidates.length || !e.nameHeard) return;
+        const fresh = makeEntry(e.nameHeard, e.amount || null, e.heard);
+        list[i] = { ...fresh, id: e.id, note: e.note };
+        touched = true;
+      });
+      if (touched && state.remote) dirty.add(`${type}|${date}`);
+    }
   }
 }
 
@@ -354,6 +372,7 @@ async function importRoster(file: File) {
     state.roster = [...merged.values()];
     state.rosterSource = sheets.map((s) => s.name).join(', ');
     byId = new Map(state.roster.map((m) => [m.id, m]));
+    rematchOrphans();
     statusMsg = '';
     persist();
     if (state.remote) {
