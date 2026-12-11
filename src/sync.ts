@@ -50,3 +50,6 @@ export function readConnectHash(): Remote | null {
     return null;
   }
 }
+
+export const finalizeWeek = (r: Remote, type: string, date: string, week: string, entries: Entry[]) =>
+  call<{ ok: true; sheet: string }>(r, { action: 'finalize', type, date, week, entries });

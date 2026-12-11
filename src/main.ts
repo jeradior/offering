@@ -4,7 +4,7 @@ import { exportWeek, findRosterSheets, readRoster, readWorkbook } from './excel'
 import { isConfident, rankMembers } from './matcher';
 import { parseUtterance } from './parse';
 import { Listener, isIOS, speak, speechSupported } from './speech';
-import { connectLink, loadRemote, readConnectHash, saveRoster, saveWeek, type Remote } from './sync';
+import { connectLink, finalizeWeek, loadRemote, readConnectHash, saveRoster, saveWeek, type Remote } from './sync';
 import { OFFERING_TYPES, entriesOf, load, save, type State } from './store';
 import type { Entry, Member } from './types';
 import { lastSunday, weekLabel } from './week';
@@ -254,6 +254,7 @@ function render() {
   <ol class="entries">${list.map(rowHtml).reverse().join('')}</ol>
 
   <footer class="row">
+    ${state.remote ? `<button id="finalize" class="primary" ${list.length ? '' : 'disabled'}>완료</button>` : ''}
     <button id="export" ${list.length ? '' : 'disabled'}>엑셀 내려받기</button>
     <button id="print" ${list.length ? '' : 'disabled'}>인쇄</button>
     <button id="clear" class="danger" ${list.length ? '' : 'disabled'}>이 주 비우기</button>
@@ -332,6 +333,29 @@ app.addEventListener('click', async (ev) => {
       await navigator.clipboard.writeText(link);
       setSync('연결 링크를 복사했습니다. 카카오톡 나와의 채팅 등에 붙여넣어 휴대폰에서 여세요.');
     }
+  } else if (t.id === 'finalize' && state.remote) {
+    const list = entriesOf(state);
+    const checks = list.filter((e) => e.needsCheck).length;
+    const name = state.type;
+    const total = list.reduce((sum, e) => sum + e.amount, 0);
+    const msg = (checks ? `확인 필요 ${checks}건이 남아 있습니다.\n` : '') +
+      `${state.date} ${list.length}건 ${formatWon(total)}을 구글 시트 "${name}" 시트에 저장할까요?\n(같은 날짜를 이미 저장했다면 새 내용으로 바꿉니다)`;
+    if (!confirm(msg)) return;
+    const btn = t as HTMLButtonElement;
+    btn.disabled = true;
+    btn.textContent = '저장 중…';
+    try {
+      clearTimeout(saveTimer);
+      dirty.delete(`${state.type}|${state.date}`);
+      const r = await finalizeWeek(state.remote, state.type, state.date, weekLabel(state.date), list);
+      setSync(`"${r.sheet}" 시트에 ${state.date} 내역을 저장했습니다`);
+      alert(`구글 시트 "${r.sheet}" 시트에 ${state.date} 내역을 저장했습니다.`);
+    } catch (err) {
+      setSync(`완료 저장 실패: ${(err as Error).message}`);
+      alert(`저장하지 못했습니다: ${(err as Error).message}`);
+    }
+    btn.disabled = false;
+    btn.textContent = '완료';
   } else if (t.id === 'print') {
     window.print();
   } else if (t.id === 'clear') {

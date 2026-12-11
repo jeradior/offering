@@ -34,6 +34,10 @@ function doPost(e) {
       writeWeek(String(req.type), String(req.date), String(req.week || ''), req.entries || []);
       return out({ ok: true });
     }
+    if (req.action === 'finalize') {
+      const name = finalizeWeek(String(req.type), String(req.date), String(req.week || ''), req.entries || []);
+      return out({ ok: true, sheet: name });
+    }
     return out({ ok: false, error: '알 수 없는 요청' });
   } catch (err) {
     return out({ ok: false, error: String(err) });
@@ -136,4 +140,23 @@ function writeWeek(type, date, week, entries) {
     sh.getRange(2, 2, all.length, 1).setNumberFormat('@'); // 날짜를 글자 그대로
     range.setValues(all);
   }
+}
+
+/** 완료: 헌금종류 이름의 시트(예: "선교헌금")에 날짜 열과 함께 그 주 내역을 저장. 같은 날짜를 다시 완료하면 바꿔 씀 */
+const DONE_HEAD = ['날짜', '주차', '순번', '성명', '구역', '금액', '비고', '완료시각'];
+function finalizeWeek(type, date, week, entries) {
+  writeWeek(type, date, week, entries);
+  const sh = sheet(type, DONE_HEAD);
+  const width = DONE_HEAD.length;
+  const keep = rows(sh, width).filter((r) => text(r[0]) !== date);
+  const stamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm');
+  const added = entries.map((e, i) => [date, week, i + 1, e.name || '', e.district || '', Number(e.amount) || 0, e.note || '', stamp]);
+  const all = keep.concat(added).sort((a, b) => (text(a[0]) < text(b[0]) ? -1 : text(a[0]) > text(b[0]) ? 1 : a[2] - b[2]));
+  if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, width).clearContent();
+  if (all.length) {
+    sh.getRange(2, 1, all.length, 1).setNumberFormat('@');
+    sh.getRange(2, 1, all.length, width).setValues(all);
+    sh.getRange(2, 6, all.length, 1).setNumberFormat('#,##0');
+  }
+  return type;
 }

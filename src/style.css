@@ -48,3 +48,4 @@ footer { position: fixed; bottom: 0; left: 0; right: 0; background: #fff; paddin
 .sync .row { margin-top: 8px; }
 .sync input { flex: 1; min-width: 140px; }
 .mic.tap { background: #e67e22; }
+.primary { background: #2a9d5f; color: #fff; border-color: #2a9d5f; font-weight: bold; }
