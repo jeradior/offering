@@ -230,8 +230,8 @@ function render() {
   </details>
 
   <section class="voice">
-    <button id="mic" class="mic ${listener.listening ? 'on' : ''}" ${supported ? '' : 'disabled'}>
-      ${listener.listening ? '■ 듣는 중 (누르면 멈춤)' : '🎤 음성 입력 시작'}
+    <button id="mic" class="mic ${listener.needsTap ? 'tap' : listener.listening ? 'on' : ''}" ${supported ? '' : 'disabled'}>
+      ${listener.needsTap ? '🎤 눌러서 이어 말하기' : listener.listening ? '■ 듣는 중 (누르면 멈춤)' : '🎤 음성 입력 시작'}
     </button>
     <p class="hint">"강나영 삼만 원", "양덕 김경미 오만 원"처럼 이름과 금액을 말하세요. 여러 명을 이어서 말해도 됩니다. "취소"는 방금 입력을 지웁니다.</p>
     <p id="interim" class="interim">${esc(interim)}</p>
@@ -292,7 +292,8 @@ app.addEventListener('change', async (ev) => {
 app.addEventListener('click', async (ev) => {
   const t = ev.target as HTMLElement;
   if (t.id === 'mic') {
-    if (listener.listening) listener.stop();
+    if (listener.needsTap) listener.tapResume();
+    else if (listener.listening) listener.stop();
     else listener.start();
     render();
   } else if (t.dataset.act === 'del') {

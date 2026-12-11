@@ -47,3 +47,4 @@ footer { position: fixed; bottom: 0; left: 0; right: 0; background: #fff; paddin
 .sync summary small { font-weight: normal; color: #2a5d9f; margin-left: 6px; }
 .sync .row { margin-top: 8px; }
 .sync input { flex: 1; min-width: 140px; }
+.mic.tap { background: #e67e22; }

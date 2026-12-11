@@ -19,7 +19,9 @@ type Rec = {
   onerror: ((e: any) => void) | null;
 };
 
-const isMobile = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+const isIOS = () =>
+  /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.userAgent.includes('Macintosh') && navigator.maxTouchPoints > 1);
+const isAndroid = () => /Android/i.test(navigator.userAgent);
 
 export function speechSupported(): boolean {
   return 'webkitSpeechRecognition' in window || 'SpeechRecognition' in window;
@@ -32,6 +34,10 @@ export class Listener {
   private active = false;
   private watchdog: ReturnType<typeof setInterval> | undefined;
   private restartTimer: ReturnType<typeof setTimeout> | undefined;
+  private startTimer: ReturnType<typeof setTimeout> | undefined;
+  private everStarted = false;
+  /** 브라우저가 화면 터치 없이 마이크를 다시 켜지 못하게 막은 상태 (아이폰 등) */
+  needsTap = false;
 
   constructor(
     private onFinal: (text: string) => void,
@@ -43,11 +49,27 @@ export class Listener {
     if (!this.ctor()) return this.onState(false, '이 브라우저는 음성인식을 지원하지 않습니다. 크롬 또는 사파리를 사용해 주세요.');
     this.wanted = true;
     this.suspended = false;
+    this.needsTap = false;
     this.spawn();
     clearInterval(this.watchdog);
     this.watchdog = setInterval(() => {
-      if (this.wanted && !this.suspended && !this.active) this.spawn();
+      if (this.wanted && !this.suspended && !this.active && !this.needsTap) this.spawn();
     }, 2500);
+    this.onState(true);
+  }
+
+  /** 버튼을 눌러(사용자 터치로) 마이크를 다시 켬 */
+  tapResume(): void {
+    this.needsTap = false;
+    this.suspended = false;
+    this.spawn();
+    this.onState(true);
+  }
+
+  private blocked(): void {
+    if (!this.wanted || this.needsTap) return;
+    this.kill();
+    this.needsTap = true;
     this.onState(true);
   }
 
@@ -62,10 +84,15 @@ export class Listener {
     this.kill();
     const rec = new Ctor();
     rec.lang = 'ko-KR';
-    rec.continuous = !isMobile();
+    // 안드로이드는 연속 인식이 불안정해 한 문장씩, 아이폰·PC는 연속으로 (아이폰은 터치 없이 재시작이 막힘)
+    rec.continuous = !isAndroid();
     rec.interimResults = true;
     rec.onstart = () => {
-      if (this.rec === rec) this.active = true;
+      if (this.rec !== rec) return;
+      this.active = true;
+      this.everStarted = true;
+      this.startedRecs.add(rec);
+      clearTimeout(this.startTimer);
     };
     rec.onresult = (e) => {
       if (this.rec !== rec || this.suspended) return;
@@ -80,6 +107,7 @@ export class Listener {
     rec.onerror = (e) => {
       if (this.rec !== rec) return;
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+        if (this.everStarted) return this.blocked(); // 처음엔 됐으니 권한 문제가 아니라 자동 재시작이 막힌 것
         this.stop();
         this.onState(false, '마이크 권한이 필요합니다. 주소창의 마이크 아이콘에서 허용해 주세요.');
       }
@@ -87,7 +115,7 @@ export class Listener {
     rec.onend = () => {
       if (this.rec !== rec) return;
       this.active = false;
-      if (this.wanted && !this.suspended) {
+      if (this.wanted && !this.suspended && !this.needsTap) {
         clearTimeout(this.restartTimer);
         this.restartTimer = setTimeout(() => {
           if (this.wanted && !this.suspended && !this.active) this.spawn();
@@ -96,11 +124,21 @@ export class Listener {
     };
     this.rec = rec;
     this.active = true; // onstart 전까지 감시 타이머가 중복 시작하지 않도록
+    clearTimeout(this.startTimer);
+    // 시작 신호가 오지 않으면 브라우저가 막은 것으로 보고 "눌러서 계속" 상태로
+    this.startTimer = setTimeout(() => {
+      if (this.rec === rec && !this.everStartedFor(rec)) this.blocked();
+    }, 2500);
     try {
       rec.start();
     } catch {
       this.active = false;
     }
+  }
+
+  private startedRecs = new WeakSet<Rec>();
+  private everStartedFor(rec: Rec): boolean {
+    return this.startedRecs.has(rec);
   }
 
   private kill(): void {
@@ -117,18 +155,20 @@ export class Listener {
   suspend(): void {
     if (!this.wanted) return;
     this.suspended = true;
-    this.kill();
+    if (!isIOS()) this.kill(); // 아이폰은 끄지 않고 그 사이 결과만 무시 (다시 켜려면 터치가 필요하므로)
   }
 
   resume(): void {
     if (!this.suspended) return;
     this.suspended = false;
-    if (this.wanted) this.spawn();
+    if (this.wanted && !this.active && !this.needsTap) this.spawn();
   }
 
   stop(): void {
     this.wanted = false;
     this.suspended = false;
+    this.needsTap = false;
+    clearTimeout(this.startTimer);
     clearInterval(this.watchdog);
     clearTimeout(this.restartTimer);
     this.kill();
