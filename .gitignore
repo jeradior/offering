@@ -1,0 +1,6 @@
+node_modules/
+dist/
+# 교인 실명이 담긴 파일은 공개 저장소에 올리지 않습니다
+*.xlsx
+*.xls
+*.csv

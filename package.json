@@ -1,0 +1,31 @@
+{
+  "name": "offering",
+  "version": "1.0.0",
+  "description": "교회 헌금 계수 (음성 입력)",
+  "scripts": {
+    "test": "vitest run",
+    "dev": "vite",
+    "build": "tsc -p . && vite build",
+    "preview": "vite preview"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jeradior/offering.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/jeradior/offering/issues"
+  },
+  "homepage": "https://github.com/jeradior/offering#readme",
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0"
+  },
+  "type": "module"
+}
