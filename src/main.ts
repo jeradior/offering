@@ -254,7 +254,7 @@ function render() {
   <ol class="entries">${list.map(rowHtml).reverse().join('')}</ol>
 
   <footer class="row">
-    ${state.remote ? `<button id="finalize" class="primary" ${list.length ? '' : 'disabled'}>완료</button>` : ''}
+    ${state.remote ? `<button id="finalize" class="primary">완료</button>` : ''}
     <button id="export" ${list.length ? '' : 'disabled'}>엑셀 내려받기</button>
     <button id="print" ${list.length ? '' : 'disabled'}>인쇄</button>
     <button id="clear" class="danger" ${list.length ? '' : 'disabled'}>이 주 비우기</button>
@@ -338,8 +338,10 @@ app.addEventListener('click', async (ev) => {
     const checks = list.filter((e) => e.needsCheck).length;
     const name = state.type;
     const total = list.reduce((sum, e) => sum + e.amount, 0);
-    const msg = (checks ? `확인 필요 ${checks}건이 남아 있습니다.\n` : '') +
-      `${state.date} ${list.length}건 ${formatWon(total)}을 구글 시트 "${name}" 시트에 저장할까요?\n(같은 날짜를 이미 저장했다면 새 내용으로 바꿉니다)`;
+    const msg = !list.length
+      ? `${state.date} 입력이 비어 있습니다.\n구글 시트 "${name}" 시트에서 ${state.date} 열을 지울까요?`
+      : (checks ? `확인 필요 ${checks}건이 남아 있습니다.\n` : '') +
+        `${state.date} ${list.length}건 ${formatWon(total)}을 구글 시트 "${name}" 시트에 저장할까요?\n(같은 날짜를 이미 저장했다면 새 내용으로 바꿉니다)`;
     if (!confirm(msg)) return;
     const btn = t as HTMLButtonElement;
     btn.disabled = true;
@@ -348,8 +350,11 @@ app.addEventListener('click', async (ev) => {
       clearTimeout(saveTimer);
       dirty.delete(`${state.type}|${state.date}`);
       const r = await finalizeWeek(state.remote, state.type, state.date, weekLabel(state.date), list);
-      setSync(`"${r.sheet}" 시트에 ${state.date} 내역을 저장했습니다`);
-      alert(`구글 시트 "${r.sheet}" 시트에 ${state.date} 내역을 저장했습니다.`);
+      const done = list.length
+        ? `"${r.sheet}" 시트에 ${state.date} 내역을 저장했습니다`
+        : `"${r.sheet}" 시트에서 ${state.date} 열을 지웠습니다`;
+      setSync(done);
+      alert(`구글 시트 ${done}.`);
     } catch (err) {
       setSync(`완료 저장 실패: ${(err as Error).message}`);
       alert(`저장하지 못했습니다: ${(err as Error).message}`);

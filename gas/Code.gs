@@ -148,6 +148,7 @@ function writeWeek(type, date, week, entries) {
  *   2행: 합계 (날짜별 합계)
  *   3행~: 교인별 금액 (처음 만들 때 명단 전체를 넣고, 명단에 없는 이름은 아래에 추가)
  * 같은 날짜를 다시 완료하면 그 날짜 열만 새로 채움
+ * 비운 주를 완료하면 그 날짜 열을 지움
  */
 function finalizeWeek(type, date, week, entries) {
   writeWeek(type, date, week, entries);
@@ -168,6 +169,11 @@ function finalizeWeek(type, date, week, entries) {
   const lastCol = Math.max(sh.getLastColumn(), 2);
   const heads = sh.getRange(1, 1, 1, lastCol).getValues()[0].map(text);
   let col = heads.indexOf(date) + 1;
+  // 빈 주를 완료하면 그 날짜 열을 지움
+  if (!entries.length) {
+    if (col > 2) sh.deleteColumn(col);
+    return type;
+  }
   if (!col) {
     col = lastCol + 1;
     for (let c = 3; c <= lastCol; c++) {
