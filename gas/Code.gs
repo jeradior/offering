@@ -42,6 +42,7 @@ function doPost(e) {
   } catch (err) {
     return out({ ok: false, error: String(err) });
   } finally {
+    SpreadsheetApp.flush(); // 쓰기를 모두 끝낸 뒤 다음 요청이 읽도록
     lock.releaseLock();
   }
 }
@@ -126,20 +127,33 @@ function readEntries() {
 }
 
 function writeWeek(type, date, week, entries) {
+  // 그 주의 행만 지우고 새로 덧붙임 (다른 주의 행은 건드리지 않음)
   const sh = sheet(ENTRY_SHEET, ENTRY_HEAD);
   const width = ENTRY_HEAD.length;
-  const keep = rows(sh, width).filter((r) => !(text(r[0]) === type && text(r[1]) === date));
+  const n = sh.getLastRow() - 1;
+  if (n > 0) {
+    // 고정되지 않은 행을 모두 지우면 오류가 나므로 빈 행 하나를 남겨 둠
+    if (sh.getMaxRows() <= sh.getLastRow()) sh.insertRowAfter(sh.getMaxRows());
+    const keys = sh.getRange(2, 1, n, 2).getValues();
+    // 아래에서부터 이어진 구간 단위로 삭제
+    let end = -1;
+    for (let i = n - 1; i >= -1; i--) {
+      const hit = i >= 0 && text(keys[i][0]) === type && text(keys[i][1]) === date;
+      if (hit && end < 0) end = i;
+      if (!hit && end >= 0) {
+        sh.deleteRows(i + 3, end - i);
+        end = -1;
+      }
+    }
+  }
+  if (!entries.length) return;
   const added = entries.map((e, i) => [
     type, date, week, i + 1, e.name || '', e.district || '', Number(e.amount) || 0, e.note || '', e.heard || '',
     e.id || '', e.memberId || '', !!e.needsCheck, e.nameHeard || '', (e.candidates || []).join('|'),
   ]);
-  const all = keep.concat(added);
-  if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, width).clearContent();
-  if (all.length) {
-    const range = sh.getRange(2, 1, all.length, width);
-    sh.getRange(2, 2, all.length, 1).setNumberFormat('@'); // 날짜를 글자 그대로
-    range.setValues(all);
-  }
+  const start = sh.getLastRow() + 1;
+  sh.getRange(start, 2, added.length, 1).setNumberFormat('@'); // 날짜를 글자 그대로
+  sh.getRange(start, 1, added.length, width).setValues(added);
 }
 
 /**
