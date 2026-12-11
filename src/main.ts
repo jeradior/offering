@@ -178,7 +178,9 @@ function say(text: string) {
 }
 
 function rowHtml(e: Entry, i: number): string {
-  const opts = e.candidates
+  // 선택된 사람은 후보 목록에 없어도 보여 줌 (시트·엑셀에서 불러온 기록 등)
+  const ids = e.memberId && !e.candidates.includes(e.memberId) ? [e.memberId, ...e.candidates] : e.candidates;
+  const opts = ids
     .map((id) => byId.get(id))
     .filter((m): m is Member => !!m)
     .map((m) => `<option value="${esc(m.id)}" ${m.id === e.memberId ? 'selected' : ''}>${esc(m.name)} (${esc(m.district || '-')})</option>`)
