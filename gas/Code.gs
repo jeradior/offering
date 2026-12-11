@@ -142,21 +142,62 @@ function writeWeek(type, date, week, entries) {
   }
 }
 
-/** 완료: 헌금종류 이름의 시트(예: "선교헌금")에 날짜 열과 함께 그 주 내역을 저장. 같은 날짜를 다시 완료하면 바꿔 씀 */
-const DONE_HEAD = ['날짜', '주차', '순번', '성명', '구역', '금액', '비고', '완료시각'];
+/**
+ * 완료: 헌금종류 이름의 시트(예: "선교헌금")를 원래 엑셀처럼 가로형으로 채움
+ *   1행: 성명 | 구역 | 날짜1 | 날짜2 ...
+ *   2행: 합계 (날짜별 합계)
+ *   3행~: 교인별 금액 (처음 만들 때 명단 전체를 넣고, 명단에 없는 이름은 아래에 추가)
+ * 같은 날짜를 다시 완료하면 그 날짜 열만 새로 채움
+ */
 function finalizeWeek(type, date, week, entries) {
   writeWeek(type, date, week, entries);
-  const sh = sheet(type, DONE_HEAD);
-  const width = DONE_HEAD.length;
-  const keep = rows(sh, width).filter((r) => text(r[0]) !== date);
-  const stamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm');
-  const added = entries.map((e, i) => [date, week, i + 1, e.name || '', e.district || '', Number(e.amount) || 0, e.note || '', stamp]);
-  const all = keep.concat(added).sort((a, b) => (text(a[0]) < text(b[0]) ? -1 : text(a[0]) > text(b[0]) ? 1 : a[2] - b[2]));
-  if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, width).clearContent();
-  if (all.length) {
-    sh.getRange(2, 1, all.length, 1).setNumberFormat('@');
-    sh.getRange(2, 1, all.length, width).setValues(all);
-    sh.getRange(2, 6, all.length, 1).setNumberFormat('#,##0');
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(type);
+  if (!sh) sh = ss.insertSheet(type);
+  if (sh.getRange(1, 1).getValue() !== '성명') {
+    sh.clear();
+    const roster = readRoster();
+    sh.getRange(1, 1, 2, 2).setValues([['성명', '구역'], ['합계', '']]);
+    if (roster.length) sh.getRange(3, 1, roster.length, 2).setValues(roster.map((m) => [m.name, m.district]));
+    sh.setFrozenRows(2);
+    sh.setFrozenColumns(2);
+    sh.getRange(1, 1, 2, 2).setFontWeight('bold');
+    sh.setColumnWidth(1, 170);
   }
+  // 날짜 열 찾기 (없으면 날짜순 자리에 끼워 넣음)
+  const lastCol = Math.max(sh.getLastColumn(), 2);
+  const heads = sh.getRange(1, 1, 1, lastCol).getValues()[0].map(text);
+  let col = heads.indexOf(date) + 1;
+  if (!col) {
+    col = lastCol + 1;
+    for (let c = 3; c <= lastCol; c++) {
+      if (heads[c - 1] && heads[c - 1] > date) { col = c; break; }
+    }
+    if (col <= lastCol) sh.insertColumnBefore(col);
+    sh.getRange(1, col).setNumberFormat('@').setValue(date).setFontWeight('bold').setNote(week);
+  }
+  // 성명별 합산 (한 주에 같은 분이 두 번 낸 경우)
+  const sums = {};
+  const districts = {};
+  entries.forEach((e) => {
+    const name = e.name || '(이름 없음)';
+    sums[name] = (sums[name] || 0) + (Number(e.amount) || 0);
+    if (!districts[name]) districts[name] = e.district || '';
+  });
+  let lastRow = Math.max(sh.getLastRow(), 2);
+  const names = lastRow > 2 ? sh.getRange(3, 1, lastRow - 2, 1).getValues().map((r) => text(r[0])) : [];
+  Object.keys(sums).forEach((name) => {
+    if (names.indexOf(name) === -1) {
+      names.push(name);
+      lastRow++;
+      sh.getRange(lastRow, 1, 1, 2).setValues([[name, districts[name]]]);
+    }
+  });
+  if (names.length) {
+    const vals = names.map((n) => [sums[n] ? sums[n] : '']);
+    sh.getRange(3, col, names.length, 1).setValues(vals).setNumberFormat('#,##0');
+  }
+  const colA1 = sh.getRange(3, col).getA1Notation().replace(/[0-9]+$/, '');
+  sh.getRange(2, col).setFormula('=SUM(' + colA1 + '3:' + colA1 + ')').setNumberFormat('#,##0').setFontWeight('bold');
   return type;
 }
