@@ -194,7 +194,6 @@ function rowHtml(e: Entry, i: number): string {
     <span class="no">${i + 1}</span>
     <div class="who">
       <select data-act="member">${pick}${opts}${none}</select>
-      <small class="heard">들은 말: ${esc(e.heard)}</small>
     </div>
     <input class="amt" data-act="amount" inputmode="numeric" value="${e.amount ? e.amount.toLocaleString('ko-KR') : ''}" placeholder="금액" />
     <button class="del" data-act="del" title="삭제">✕</button>
