@@ -46,6 +46,12 @@ describe('matcher', () => {
   it('spouse name', () => expect(rankMembers('박정옥', roster)[0].member.name).toBe('강홍구(박정옥)'));
   it('misheard', () => expect(rankMembers('강나연', roster)[0].member.name).toBe('강나영'));
   it('ambiguous duplicates not confident', () => expect(isConfident(rankMembers('김경미', roster))).toBe(false));
+  it('single-person row wins over joint row', () => {
+    const r = [...roster, { id: '김동순', name: '김동순', district: '흥해2', pledge: null }, { id: '구본철 김동순', name: '구본철 김동순', district: '', pledge: null }];
+    const c = rankMembers('김동순', r);
+    expect(c[0].member.id).toBe('김동순');
+    expect(isConfident(c)).toBe(true);
+  });
   it('district disambiguates', () => {
     const c = rankMembers('지곡 김경미', roster);
     expect(c[0].member.name).toBe('김경미B');

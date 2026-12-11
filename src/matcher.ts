@@ -26,7 +26,12 @@ export function rankMembers(heard: string, roster: Member[], limit = 5): Candida
   for (const member of roster) {
     let best = 0;
     let districtBonus = 0;
-    for (const v of nameVariants(member.name)) {
+    const variants = nameVariants(member.name);
+    // 한 사람 이름으로 된 줄("김동순")을 부부·공동 줄("구본철 김동순")보다 우선
+    const whole = variants[0];
+    const single = variants.length === 1;
+    const exactWhole = single && (compact === whole || words.some((w) => w.replace(/[^가-힣]/g, '') === whole));
+    for (const v of variants) {
       best = Math.max(best, similarity(compact, v));
       // 구역을 같이 말한 경우("양덕 김경미") 이름 부분만 떼어 비교
       for (const w of words) best = Math.max(best, similarity(w.replace(/[^가-힣]/g, ''), v));
@@ -35,7 +40,7 @@ export function rankMembers(heard: string, roster: Member[], limit = 5): Candida
       const d = member.district.replace(/[0-9]/g, '');
       if (d && words.some((w) => w.startsWith(d))) districtBonus = 0.05;
     }
-    scored.push({ member, score: best + districtBonus });
+    scored.push({ member, score: best + districtBonus + (exactWhole ? 0.1 : 0) });
   }
   scored.sort((a, b) => b.score - a.score);
   return scored.slice(0, limit);
